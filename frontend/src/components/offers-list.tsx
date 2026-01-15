@@ -1,0 +1,280 @@
+'use client';
+import { useState, useEffect } from 'react';
+import { ethers } from 'ethers';
+import contractArtifact from "@/contract/BuyItem/BuyItem.json";
+import { Package, ExternalLink, Wallet, DollarSign, Loader, AlertCircle, Clock, Trophy } from 'lucide-react';
+import OfferRow from './offer-row';
+import api from '@/config/api';
+
+const { abi } = contractArtifact;
+
+interface Offer {
+  price: bigint;
+  productName: string;
+  productLink: string;
+  walletAddress: string;
+  companyId: string;
+}
+
+interface Seller {
+  id: number;
+  name: string;
+  photoUrl: string;
+  email: string;
+}
+
+interface OffersListProps {
+  contractAddress: string;
+  refreshTrigger?: number;
+  campaignEndTime?: string; // Campaign end time for timer
+  isFinalized?: boolean; // Whether the campaign is finalized
+}
+
+export default function OffersList({ contractAddress, refreshTrigger, campaignEndTime, isFinalized = false }: OffersListProps) {
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [timeLeft, setTimeLeft] = useState<string>('');
+  const [isUrgent, setIsUrgent] = useState(false);
+  const [bestOfferSeller, setBestOfferSeller] = useState<Seller | null>(null);
+
+  // Timer function - Calculate difference between campaign end time and now
+  const updateTimer = () => {
+    if (!campaignEndTime) {
+      setTimeLeft('00d 00h 00m 00s');
+      return;
+    }
+    // Parse Unix timestamp (seconds since epoch)
+    const endTime = parseInt(campaignEndTime) * 1000; // Convert to milliseconds
+    const now = new Date().getTime();
+    const difference = endTime - now;
+
+    if (difference > 0) {
+      const days = Math.floor(difference / (1000 * 60 * 60 * 24));
+      const hours = Math.floor((difference % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+      const minutes = Math.floor((difference % (1000 * 60 * 60)) / (1000 * 60));
+      const seconds = Math.floor((difference % (1000 * 60)) / 1000);
+
+      setIsUrgent(hours === 0 && minutes < 60);
+      setTimeLeft(`${days.toString().padStart(2, '0')}d ${hours.toString().padStart(2, '0')}h ${minutes.toString().padStart(2, '0')}m ${seconds.toString().padStart(2, '0')}s`);
+    } else {
+      setTimeLeft('00d 00h 00m 00s');
+      setIsUrgent(true);
+    }
+  };
+
+  const getOffers = async () => {
+    try {
+      if (!window.ethereum) {
+        setError("MetaMask is required!");
+        return;
+      }
+
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const contract = new ethers.Contract(contractAddress, abi, provider);
+
+     
+      const result = await contract.getOffers();
+      
+      // Sort offers by price (lowest first)
+      const sortedOffers = [...result].sort((a: Offer, b: Offer) => {
+        return Number(a.price - b.price);
+      });
+      setOffers(sortedOffers);
+      
+      // Fetch seller info for best offer
+      if (sortedOffers.length > 0) {
+        try {
+          const response = await api.get(`/seller/${sortedOffers[0].companyId}`);
+          setBestOfferSeller(response.data);
+        } catch (error) {
+          console.error('Error fetching best offer seller:', error);
+        }
+      }
+      
+    } catch (error) {
+      console.error('Error getting offers:', error);
+      setError('Failed to load offers');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (contractAddress) {
+      getOffers();
+    }
+  }, [contractAddress, refreshTrigger]);
+
+  // Timer effect - Always run timer
+  useEffect(() => {
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
+    return () => clearInterval(interval);
+  }, [campaignEndTime]);
+
+  if (loading) {
+    return (
+      <div className="bg-gray-900 rounded-lg p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <Package className="w-6 h-6 text-white" />
+          <h3 className="text-xl font-semibold text-white">Submitted Offers</h3>
+        </div>
+        <div className="flex items-center justify-center py-8">
+          <Loader className="w-6 h-6 animate-spin text-white" />
+          <span className="ml-3 text-gray-400">Loading offers...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="bg-gray-900 rounded-lg p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <Package className="w-6 h-6 text-white" />
+          <h3 className="text-xl font-semibold text-white">Submitted Offers</h3>
+        </div>
+        <div className="flex items-center justify-center py-8">
+          <AlertCircle className="w-6 h-6 text-white" />
+          <span className="ml-3 text-white">{error}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (offers.length === 0) {
+    return (
+      <div className="bg-gray-900 rounded-lg p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <Package className="w-6 h-6 text-white" />
+          <h3 className="text-xl font-semibold text-white">Submitted Offers</h3>
+        </div>
+        <div className="text-center py-8">
+          <Package className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+          <h4 className="text-lg font-medium text-white mb-2">No Offers Yet</h4>
+          <p className="text-gray-400">No companies have submitted offers for this campaign yet.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Best Offer Card */}
+      {offers.length > 0 && (
+        <div className="bg-gray-900 rounded-lg p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <Trophy className="w-6 h-6 text-white" />
+              <h3 className="text-xl font-semibold text-white">Best Offer</h3>
+            </div>
+            {!isFinalized && (
+              <div className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-300 ${
+                isUrgent 
+                  ? 'bg-gray-800' 
+                  : 'bg-gray-800'
+              }`}>
+                <Clock className={`w-6 h-6 animate-pulse ${
+                  isUrgent ? 'text-white' : 'text-white'
+                }`} />
+                <div className="text-center">
+                  <div className={`text-sm font-medium ${
+                    isUrgent ? 'text-white' : 'text-white'
+                  }`}>
+                    {timeLeft === '00d 00h 00m 00s' ? 'Campaign Ended' : 'Time Remaining'}
+                  </div>
+                  <div className={`text-2xl font-bold font-mono tracking-wider ${
+                    isUrgent ? 'text-white' : 'text-white'
+                  }`}>
+                    {timeLeft || '00d 00h 00m 00s'}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <p className="text-sm text-gray-400 mb-1">Company</p>
+              <div className="flex flex-col items-center gap-2">
+                {bestOfferSeller?.photoUrl && (
+                  <img 
+                    src={bestOfferSeller.photoUrl} 
+                    alt={bestOfferSeller.name}
+                    className="w-12 h-12 rounded-full object-contain"
+                  />
+                )}
+                <div className="text-center">
+                  <div className="font-medium text-white">{bestOfferSeller?.name || 'Loading...'}</div>
+                  <code className="text-xs bg-gray-700 px-2 py-1 rounded font-mono">
+                    {offers[0].walletAddress.slice(0, 6)}...{offers[0].walletAddress.slice(-4)}
+                  </code>
+                </div>
+              </div>
+            </div>
+            
+            <div>
+              <p className="text-sm text-gray-400 mb-1">Product</p>
+              <p className="font-medium text-white">{offers[0].productName}</p>
+            </div>
+            
+            <div>
+              <p className="text-sm text-gray-400 mb-1">Price</p>
+              <div className="flex items-center gap-2">
+                <DollarSign className="w-4 h-4 text-white" />
+                <span className="text-2xl font-bold text-white">
+                  900 USDT
+                </span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="mt-4 p-3 bg-gray-800 rounded-lg">
+            <p className="text-sm text-white">
+              <strong>Note:</strong> If no lower offer is received within the remaining time, 
+              you will purchase at this price. This is the best deal currently available!
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!isFinalized && (
+          <>
+               {/* Offers List */}
+      <div className="bg-gray-900 rounded-lg p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <Package className="w-6 h-6 text-white" />
+          <h3 className="text-xl font-semibold text-white">Submitted Offers ({offers.length})</h3>
+        </div>
+      
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-gray-700">
+              <th className="text-left py-3 px-4 font-medium text-white">Company</th>
+              <th className="text-left py-3 px-4 font-medium text-white">Name</th>
+              <th className="text-left py-3 px-4 font-medium text-white">Product</th>
+              <th className="text-left py-3 px-4 font-medium text-white">Price (USDC)</th>
+              <th className="text-left py-3 px-4 font-medium text-white">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {offers.map((offer, index) => (
+              <OfferRow key={index} offer={offer} index={index} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      
+        <div className="mt-4 text-sm text-gray-400">
+          * Offers are sorted by price (lowest first). Campaign creator will select the best offer.
+        </div>
+      </div>
+          </>
+      )}
+
+   
+    </div>
+  );
+}
